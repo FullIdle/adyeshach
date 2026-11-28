@@ -12,6 +12,7 @@ import ink.ptms.adyeshach.impl.nms.specific.NMS20p
 import ink.ptms.adyeshach.impl.nms.specific.NMS21
 import ink.ptms.adyeshach.minecraft.ChunkPos
 import net.minecraft.network.chat.IChatBaseComponent
+import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.World
 import org.bukkit.entity.Entity
@@ -115,6 +116,10 @@ class DefaultMinecraftHelper : MinecraftHelper {
         return CraftTropicalFishPattern19.values()[pattern.ordinal].dataValue
     }
 
+    override fun adaptColorParticle(vararg colors: Color): List<Any> {
+        return NMS21.instance.adaptColorParticle(*colors) as List<Any>
+    }
+
     override fun getEntity(world: World, id: Int): Entity? {
         return (world as CraftWorld16).handle.getEntity(id)?.bukkitEntity
     }
@@ -160,11 +165,14 @@ class DefaultMinecraftHelper : MinecraftHelper {
     // 首次调用时通过 try-catch 确定可用的 NMS API，后续直接调用缓存的实现
     val chunkVisibleImpl = versionAdaptor<(Player, Int, Int) -> Boolean>(
         versionStrategy("nms21-tracking-view", guard = { MinecraftVersion.versionId >= 12005 }) {
-            nmsClass("EntityPlayer").unsafeInstance().invokeMethod<Any>("getChunkTrackingView")
+            val key = if (MinecraftVersion.isUnobfuscated) {
+                "server.level.ServerPlayer"
+            } else "EntityPlayer"
+            nmsClass(key).unsafeInstance().invokeMethod<Any>("getChunkTrackingView")
             return@versionStrategy { player: Player, chunkX: Int, chunkZ: Int -> NMS21.instance.isChunkSent(player, chunkX, chunkZ) }
         },
         // 你改你妈个🥚，我爱说实话
-        versionStrategy("nms20-player-chunk-loader", guard = { MinecraftVersion.versionId >= 12000 }) {
+        versionStrategy("nms20-player-chunk-loader", guard = { MinecraftVersion.versionId >= 12004 }) {
             nmsClass("WorldServer").unsafeInstance().getProperty<Any>("playerChunkLoader")
             return@versionStrategy { player: Player, chunkX: Int, chunkZ: Int -> NMS20p.instance.isChunkSent(player, chunkX, chunkZ) }
         },
@@ -174,7 +182,7 @@ class DefaultMinecraftHelper : MinecraftHelper {
             nmsClass("WorldServer").unsafeInstance().invokeMethod<Any>("getChunkSource")
             return@versionStrategy { player: Player, chunkX: Int, chunkZ: Int ->
                 val craftWorld = player.world as CraftWorld19
-                NMS19p.instance.isChunkSent(player, craftWorld.handle.chunkSource.chunkMap, chunkX, chunkZ)
+                NMS19p.instance.isChunkSent(player, craftWorld.handle, chunkX, chunkZ)
             }
         },
         // 从 1.18 开始 getVisibleChunk -> getVisibleChunkIfPresent，getChunkProvider -> getChunkSource。

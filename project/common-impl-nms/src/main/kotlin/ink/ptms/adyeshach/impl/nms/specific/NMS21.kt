@@ -8,6 +8,7 @@ import ink.ptms.adyeshach.core.bukkit.data.GameProfile
 import ink.ptms.adyeshach.core.bukkit.data.VillagerData
 import ink.ptms.adyeshach.impl.nms.NMSEntityPose
 import org.bukkit.Art
+import org.bukkit.Color
 import org.bukkit.Location
 import org.bukkit.entity.Player
 import org.bukkit.material.MaterialData
@@ -42,6 +43,12 @@ interface NMS21 {
      * 创建生成实体数据包
      */
     fun createSpawnEntity(entityId: Int, uuid: UUID, location: Location, yaw: Float, pitch: Float, data: Int, entityType: Int, yhead: Double): Any
+
+    /**
+     * 创建经验球生成数据包
+     * 1.21 起服务端类更名为 ClientboundAddExperienceOrbPacket 并改为 record，无 PacketDataSerializer 构造，需通过 STREAM_CODEC 解码创建
+     */
+    fun createSpawnExperienceOrb(entityId: Int, location: Location, amount: Int): Any
 
     /**
      * 创建实体元数据数据包
@@ -87,6 +94,15 @@ interface NMS21 {
      * 获取村民职业
      */
     fun getVillagerProfession(profession: VillagerData.Profession): Any
+
+    /**
+     * 创建使用注册表 Holder 的村民元数据
+     *
+     * @param index 元数据索引
+     * @param villagerData Bukkit 村民数据
+     * @return NMS 元数据项
+     */
+    fun createVillagerDataMeta(index: Int, villagerData: VillagerData): Any
 
     /**
      * 获取画的类型id
@@ -139,9 +155,23 @@ interface NMS21 {
 
     fun createCowVariant(index: Int, value: BukkitCowVariant): Any
 
+    /**
+     * 创建僵尸鹦鹉螺变种数据（1.21.11+）
+     */
+    fun createZombieNautilusVariant(index: Int, value: BukkitZombieNautilusVariant): Any
+
+    /**
+     * 创建假人皮肤档案数据（1.21.9+）
+     */
+    fun createResolvableProfile(index: Int, value: String): Any
+
     fun isChunkSent(player: Player, chunkX: Int, chunkZ: Int): Boolean
 
-    fun createAttribute(entityId: Int, attributes: List<XAttribute>, vararg value: Double): Any
+    fun createAttribute(entityId: Int, attributes: Map<XAttribute, Double>): Any
+
+    fun createColorParticle(index: Int, vararg colors: Color): Any
+
+    fun adaptColorParticle(vararg colors: Color): Any
 
     companion object {
         val instance by unsafeLazy { nmsProxy<NMS21>() }

@@ -1,8 +1,11 @@
 package ink.ptms.adyeshach.core.entity.type
 
+import ink.ptms.adyeshach.core.Adyeshach
 import ink.ptms.adyeshach.core.entity.EntityEquipable
 import org.bukkit.Color
 import org.bukkit.entity.Player
+import taboolib.common.platform.function.info
+import taboolib.module.nms.MinecraftVersion
 
 /**
  * @author sky
@@ -68,10 +71,19 @@ interface AdyEntityLiving : AdyEntity, EntityEquipable {
 
     /**
      * 设置实体药水颜色
-     * 1.21未解决
      */
     fun setPotionEffectColor(value: Color) {
-        setMetadata("potionEffectColor", value.asRGB())
+        val color = if (MinecraftVersion.versionId >= 12005) {
+            val helper = Adyeshach.api().getMinecraftAPI().getHelper()
+            if (value.asRGB() == 0) {
+                helper.adaptColorParticle()
+            } else {
+                helper.adaptColorParticle(value)
+            }
+        } else {
+            value.asRGB()
+        }
+        setMetadata("potionEffectColor", color)
     }
 
     /**

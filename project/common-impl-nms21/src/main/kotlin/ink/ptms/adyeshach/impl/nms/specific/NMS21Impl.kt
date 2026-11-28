@@ -15,38 +15,43 @@ import ink.ptms.adyeshach.impl.nms.NMSIChatBaseComponent
 import ink.ptms.adyeshach.impl.nms.NMSPacketDataSerializer
 import net.minecraft.EnumChatFormat
 import net.minecraft.core.Holder
+import net.minecraft.core.particles.ColorParticleOption
+import net.minecraft.core.particles.Particles
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.network.protocol.game.*
 import net.minecraft.network.syncher.DataWatcher
 import net.minecraft.network.syncher.DataWatcherObject
 import net.minecraft.network.syncher.DataWatcherRegistry
+import net.minecraft.network.syncher.DataWatcherSerializer
 import net.minecraft.world.entity.EntityPose
 import net.minecraft.world.entity.PositionMoveRotation
 import net.minecraft.world.entity.Relative
 import net.minecraft.world.entity.ai.attributes.AttributeModifiable
 import net.minecraft.world.entity.animal.armadillo.Armadillo
 import net.minecraft.world.entity.animal.coppergolem.CopperGolemState
+import net.minecraft.world.item.component.ResolvableProfile
 import net.minecraft.world.level.block.WeatheringCopper
 import net.minecraft.world.phys.Vec3D
 import net.minecraft.world.scores.Scoreboard
 import net.minecraft.world.scores.ScoreboardTeam
 import net.minecraft.world.scores.ScoreboardTeamBase
 import org.bukkit.*
-import org.bukkit.attribute.Attribute
 import org.bukkit.craftbukkit.v1_21_R3.CraftArt
 import org.bukkit.craftbukkit.v1_21_R3.CraftChunk
-import org.bukkit.craftbukkit.v1_21_R6.block.data.CraftBlockData
 import org.bukkit.craftbukkit.v1_21_R3.entity.CraftCat
 import org.bukkit.craftbukkit.v1_21_R3.entity.CraftVillager
 import org.bukkit.craftbukkit.v1_21_R3.util.CraftChatMessage
 import org.bukkit.craftbukkit.v1_21_R4.entity.*
 import org.bukkit.craftbukkit.v1_21_R6.attribute.CraftAttribute
+import org.bukkit.craftbukkit.v1_21_R6.block.data.CraftBlockData
 import org.bukkit.entity.*
 import org.bukkit.material.MaterialData
 import taboolib.library.reflex.Reflex.Companion.invokeConstructor
 import taboolib.library.xseries.XAttribute
 import taboolib.module.nms.MinecraftVersion
 import taboolib.module.nms.createDataSerializer
+import taboolib.module.nms.remap.DynamicOpcode
+import taboolib.module.nms.remap.dynamic
 import java.util.*
 import kotlin.math.abs
 
@@ -89,21 +94,36 @@ class NMS21Impl : NMS21 {
     }
 
     override fun createSpawnEntity(
-        entityId: Int,
-        uuid: UUID,
-        location: Location,
-        yaw: Float,
-        pitch: Float,
-        data: Int,
-        entityType: Int,
-        yhead: Double
+        entityId: Int, uuid: UUID, location: Location, yaw: Float, pitch: Float, data: Int, entityType: Int, yhead: Double
     ): Any {
-        val type = if (MinecraftVersion.versionId >= 12005) {
-            BuiltInRegistries.ENTITY_TYPE.byId(entityType)
+        @Suppress("UNCHECKED_CAST")
+        val type: Any? = if (MinecraftVersion.versionId >= 12005) {
+            (BuiltInRegistries.ENTITY_TYPE as net.minecraft.core.Registry<Any>).byId(entityType)
         } else {
             BuiltInRegistries.ENTITY_TYPE.get(entityType).get().value()
         }
-        return PacketPlayOutSpawnEntity(entityId, uuid, location.x, location.y, location.z, pitch, yaw, type, data, Vec3D.ZERO, yhead)
+        return PacketPlayOutSpawnEntity::class.java.invokeConstructor(
+            entityId, uuid, location.x, location.y, location.z, pitch, yaw, type, data, Vec3D.ZERO, yhead
+        )
+    }
+
+    override fun createSpawnExperienceOrb(entityId: Int, location: Location, amount: Int): Any {
+        // 1.21 起该数据包仅有 (ExperienceOrb, ServerEntity) 构造，只能通过 STREAM_CODEC 从序列化数据解码
+        val serializer = createDataSerializer {
+            writeVarInt(entityId)
+            writeDouble(location.x)
+            writeDouble(location.y)
+            writeDouble(location.z)
+            writeShort(amount.toShort())
+        }.build() as NMSPacketDataSerializer
+        // Spigot 映射名 PacketPlayOutSpawnEntityExperienceOrb 在 1.21 已被移除，需通过 dynamic 在字节码阶段绑定 Mojang 映射名
+        val codec = dynamic(
+            DynamicOpcode.GETSTATIC,
+            "net.minecraft.network.protocol.game.ClientboundAddExperienceOrbPacket#STREAM_CODEC:net.minecraft.network.codec.StreamCodec"
+        )
+        return dynamic(
+            DynamicOpcode.INVOKEVIRTUAL, "net.minecraft.network.codec.StreamCodec#decode(java.lang.Object;)java.lang.Object;", codec, serializer
+        )!!
     }
 
     override fun createEntityMetadata(entityId: Int, packedItems: List<MinecraftMeta>): Any {
@@ -122,16 +142,12 @@ class NMS21Impl : NMS21 {
     }
 
     override fun createTeleport(entityId: Int, location: Location, yaw: Byte, pitch: Byte, onGround: Boolean): Any {
+        // 坐标为绝对值，不能标记 Relative：客户端会把坐标叠加到当前位置上，
+        // 同一 tick 内连续传送时偏差会累积，后续的位置同步包也无法纠正。
         return PacketPlayOutEntityTeleport(
-            entityId,
-            PositionMoveRotation(
-                Vec3D(location.x, location.y, location.z),
-                Vec3D(location.x, location.y, location.z),
-                ifloor(yaw * 256.0 / 360.0).toFloat(),
-                pitch.toFloat()
-            ),
-            setOf(Relative.X, Relative.Y, Relative.Z),
-            onGround
+            entityId, PositionMoveRotation(
+                Vec3D(location.x, location.y, location.z), Vec3D(0.0, 0.0, 0.0), ifloor(yaw * 256.0 / 360.0).toFloat(), pitch.toFloat()
+            ), emptySet<Relative>(), onGround
         )
     }
 
@@ -207,6 +223,25 @@ class NMS21Impl : NMS21 {
         }
     }
 
+    @Suppress("UNCHECKED_CAST")
+    override fun createVillagerDataMeta(index: Int, villagerData: VillagerData): Any {
+        val type = Registry.VILLAGER_TYPE.get(NamespacedKey.minecraft(villagerData.type.name.lowercase()))
+        val profession = Registry.VILLAGER_PROFESSION.get(NamespacedKey.minecraft(villagerData.profession.name.lowercase()))
+        val minecraftType = org.bukkit.craftbukkit.v1_21_R4.entity.CraftVillager.CraftType.bukkitToMinecraftHolder(type)
+        val minecraftProfession = org.bukkit.craftbukkit.v1_21_R4.entity.CraftVillager.CraftProfession.bukkitToMinecraftHolder(profession)
+        // 1.21.11 起村民注册表类型整体移入 npc.villager 包，编译期映射中没有新类名，需在字节码阶段绑定构造器
+        val data = dynamic(
+            DynamicOpcode.INVOKESPECIAL,
+            "net.minecraft.world.entity.npc.villager.VillagerData(net.minecraft.core.Holder;net.minecraft.core.Holder;I)V",
+            minecraftType,
+            minecraftProfession,
+            1,
+        )!!
+        // 序列化器的运行时值类型已同步迁移，泛型擦除后可直接承载动态构造的新版 VillagerData
+        val serializer = DataWatcherRegistry.VILLAGER_DATA as DataWatcherSerializer<Any>
+        return DataWatcher.Item(DataWatcherObject(index, serializer), data)
+    }
+
     override fun getArtType(art: BukkitPaintings): Int {
         return CraftArt.bukkitToMinecraft(Registry.ART.get(NamespacedKey.minecraft(art.legacy.toString().lowercase())))!!.area()
     }
@@ -217,8 +252,7 @@ class NMS21Impl : NMS21 {
 
     override fun createBlockStateMeta(index: Int, material: MaterialData): Any {
         return DataWatcher.Item(
-            DataWatcherObject(index, DataWatcherRegistry.BLOCK_STATE),
-            CraftBlockData.newData(material.itemType.asBlockType(), null).state
+            DataWatcherObject(index, DataWatcherRegistry.BLOCK_STATE), CraftBlockData.newData(material.itemType.asBlockType(), null).state
         )
     }
 
@@ -265,16 +299,28 @@ class NMS21Impl : NMS21 {
     }
 
     override fun createCatVariantMeta(index: Int, value: BukkitCatType): Any {
-        val variant = CraftCat.CraftType.bukkitToMinecraft(Cat.Type.valueOf(value.name))
-        return DataWatcher.Item(DataWatcherObject(index, DataWatcherRegistry.CAT_VARIANT), variant.direct())
+        val variant = CraftCat.CraftType.bukkitToMinecraftHolder(Cat.Type.valueOf(value.name))
+        return DataWatcher.Item(DataWatcherObject(index, DataWatcherRegistry.CAT_VARIANT), variant)
     }
 
     override fun createCopperGolemWeatherState(index: Int, value: BukkitCopperWeatherState): Any {
         return DataWatcher.Item(DataWatcherObject(index, DataWatcherRegistry.WEATHERING_COPPER_STATE), WeatheringCopper.a.valueOf(value.name))
     }
 
+    @Suppress("UNCHECKED_CAST")
     override fun createCopperGolemStatuePose(index: Int, value: BukkitCopperGolemStatuePose): Any {
-        return DataWatcher.Item(DataWatcherObject(index, DataWatcherRegistry.COPPER_GOLEM_STATE), CopperGolemState.valueOf(value.name))
+        // 1.21.11 起姿态枚举移入 animal.golem 包，动态绑定新类并保留旧版本调用路径
+        val pose = if (MinecraftVersion.versionId >= 12111) {
+            dynamic(
+                opcode = DynamicOpcode.INVOKESTATIC,
+                descriptor = "net.minecraft.world.entity.animal.golem.CopperGolemState#valueOf(java.lang.String;)net.minecraft.world.entity.animal.golem.CopperGolemState;",
+                args = arrayOf(value.name),
+            )!!
+        } else {
+            CopperGolemState.valueOf(value.name)
+        }
+        val serializer = DataWatcherRegistry.COPPER_GOLEM_STATE as DataWatcherSerializer<Any>
+        return DataWatcher.Item(DataWatcherObject(index, serializer), pose)
     }
 
     override fun createCowVariant(index: Int, value: BukkitCowVariant): Any {
@@ -287,6 +333,35 @@ class NMS21Impl : NMS21 {
         return DataWatcher.Item(DataWatcherObject(index, DataWatcherRegistry.COW_VARIANT), variant.direct())
     }
 
+    /** 僵尸鹦鹉螺变种序列化器（1.21.11 新增，编译映射中不存在，需通过 dynamic 绑定） */
+    private val zombieNautilusVariantSerializer by lazy {
+        dynamic(
+            DynamicOpcode.GETSTATIC,
+            "net.minecraft.network.syncher.EntityDataSerializers#ZOMBIE_NAUTILUS_VARIANT:net.minecraft.network.syncher.EntityDataSerializer"
+        ) as DataWatcherSerializer<Any>
+    }
+
+    /** Bukkit 变种类与转换方法（反射获取，避免依赖 1.21.11 的 API） */
+    private val zombieNautilusVariantConverter by lazy {
+        val variantClass = Class.forName("org.bukkit.entity.ZombieNautilus\$Variant")
+        val craftClass = Class.forName("${Bukkit.getServer().javaClass.`package`.name}.entity.CraftZombieNautilus\$CraftVariant")
+        variantClass to craftClass.getMethod("bukkitToMinecraftHolder", variantClass)
+    }
+
+    override fun createZombieNautilusVariant(index: Int, value: BukkitZombieNautilusVariant): Any {
+        val (variantClass, method) = zombieNautilusVariantConverter
+        val variant = variantClass.getField(value.name).get(null)
+        return DataWatcher.Item(DataWatcherObject(index, zombieNautilusVariantSerializer), method.invoke(null, variant)!!)
+    }
+
+    override fun createResolvableProfile(index: Int, value: String): Any {
+        val profile = when {
+            value.isEmpty() -> ResolvableProfile.createResolved(GameProfile(UUID(0, 0), ""))
+            else -> runCatching { ResolvableProfile.createUnresolved(UUID.fromString(value)) }.getOrElse { ResolvableProfile.createUnresolved(value) }
+        }
+        return DataWatcher.Item(DataWatcherObject(index, DataWatcherRegistry.RESOLVABLE_PROFILE), profile)
+    }
+
     override fun isChunkSent(player: Player, chunkX: Int, chunkZ: Int): Boolean {
         if (MinecraftVersion.isUniversalCraftBukkit) {
             if (!player.world.isChunkLoaded(chunkX, chunkZ)) return false
@@ -297,16 +372,22 @@ class NMS21Impl : NMS21 {
         return (player as CraftPlayer).handle.chunkTrackingView.isInViewDistance(chunkX, chunkZ)
     }
 
-    override fun createAttribute(
-        entityId: Int,
-        attributes: List<XAttribute>,
-        vararg value: Double
-    ): Any {
-        val attr = attributes.map { CraftAttribute.bukkitToMinecraftHolder(Attribute.valueOf(it.name())) }
-        val modifiable = attr.mapIndexed { index, holder ->
-            AttributeModifiable(holder) {}.apply { baseValue = value[index] }
+    override fun createAttribute(entityId: Int, attributes: Map<XAttribute, Double>): Any {
+        val modifiable = attributes.map {
+            AttributeModifiable(CraftAttribute.bukkitToMinecraftHolder(it.key.get())) {}.apply { baseValue = it.value }
         }
         return PacketPlayOutUpdateAttributes(entityId, modifiable)
+    }
+
+    override fun createColorParticle(index: Int, vararg colors: Color): Any {
+        return DataWatcher.Item(
+            DataWatcherObject(index, DataWatcherRegistry.PARTICLES),
+            adaptColorParticle(*colors) as List<ColorParticleOption>
+        )
+    }
+
+    override fun adaptColorParticle(vararg colors: Color): Any {
+        return colors.map { ColorParticleOption.create(Particles.ENTITY_EFFECT, it.asARGB()) }
     }
 
     private fun <T> T.direct(): Holder<T> {

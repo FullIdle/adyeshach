@@ -60,7 +60,8 @@ class DefaultMinecraftEntityOperator : MinecraftEntityOperator {
             }
             // 1.17, 1.18, 1.19, 1.20, 1.21
             // 使用带有 DataSerializer 的构造函数生成数据包
-            9, 10, 11, 12, 13 -> {
+            // 26.x 起 major 继续递增（26.1=14, 26.2=15, 26.3=16 ...）
+            in 9..Int.MAX_VALUE -> {
                 val data = createDataSerializer {
                     writeVarInt(entityId)
                     writeDouble(location.x)
@@ -252,11 +253,11 @@ class DefaultMinecraftEntityOperator : MinecraftEntityOperator {
         })
     }
 
-    override fun updateAttribute(player: List<Player>, entityId: Int, attribute: List<XAttribute>, vararg value: Double) {
+    override fun updateAttribute(player: List<Player>, entityId: Int, attribute: Map<XAttribute, Double>) {
         val attributePacket = try {
-            NMS19.instance.createAttribute(entityId, attribute, *value)
+            NMS19.instance.createAttribute(entityId, attribute)
         } catch (_: NoSuchMethodError) {
-            NMS21.instance.createAttribute(entityId, attribute, *value)
+            NMS21.instance.createAttribute(entityId, attribute)
         }
         packetHandler.sendPacket(player, attributePacket)
     }
